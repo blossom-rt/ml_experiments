@@ -21,7 +21,7 @@ pip install -r requirements.txt
 1. 数据加载 → 标签二值化（阈值 0.211）→ MinMax 归一化 → 70/30 分层划分（测试集 3,088 条）
 2. 默认参数训练与评估 5 个分类器（SVM、随机森林、KNN、梯度提升、决策树）
 3. 对每个模型执行 5 折交叉验证 `GridSearchCV` 网格搜索
-4. 使用最优参数重建训练并评估 Accuracy、Precision、Recall、F1 与 ROC-AUC
+4. 使用最优参数重新训练并评估 Accuracy、Precision、Recall、F1 与 ROC-AUC
 5. 自动导出 12 张以上对比图表（准确率对比、混淆矩阵、ROC/PR 曲线、雷达图与特征重要性）
 
 | 模型 | 调参前准确率 | 调参后准确率 | 加权 F1 | ROC-AUC |
