@@ -7,7 +7,7 @@ GridSearchCV Best Parameters
   kernel = rbf
 
 [RF]
-  Best CV Score (accuracy): 0.9123
+  Best CV Score (accuracy): 0.9124
   bootstrap = True
   max_depth = None
   max_features = sqrt

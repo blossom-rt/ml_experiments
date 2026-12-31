@@ -19,6 +19,7 @@ matplotlib.use('Agg')  # 非交互后端
 import matplotlib.pyplot as plt
 import seaborn as sns
 from sklearn.model_selection import train_test_split, GridSearchCV
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
@@ -70,8 +71,8 @@ def print_section(title):
 
 # 1. 数据加载与预处理
 
-def load_and_preprocess():
-    """加载数据，执行标签二值化、Min-Max归一化、70:30划分"""
+def load_and_preprocess(return_raw=False):
+    """加载数据，执行标签二值化、70:30划分，并仅在训练集上拟合Min-Max归一化"""
     print_section("1. 数据加载与预处理")
 
     df = pd.read_csv(DATA_PATH)
@@ -94,14 +95,13 @@ def load_and_preprocess():
     print(f"[INFO] 二值化后类别分布: Low(0) = {n_low}, High(1) = {n_high}")
     print(f"[INFO] 比例: Low={n_low/len(y)*100:.1f}%, High={n_high/len(y)*100:.1f}%")
 
-    # Min-Max 归一化
-    scaler = MinMaxScaler()
-    X_scaled = scaler.fit_transform(X)
-
-    # 70:30 训练/测试划分
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_scaled, y, test_size=TEST_SIZE, random_state=RANDOM_STATE, stratify=y
+    # 先进行 70:30 训练/测试分层划分，再仅在训练集上拟合 scaler，避免测试集统计量泄漏
+    X_train_raw, X_test_raw, y_train, y_test = train_test_split(
+        X, y, test_size=TEST_SIZE, random_state=RANDOM_STATE, stratify=y
     )
+    scaler = MinMaxScaler()
+    X_train = scaler.fit_transform(X_train_raw)
+    X_test = scaler.transform(X_test_raw)
     print(f"[INFO] 训练集: {X_train.shape[0]} 样本, 测试集: {X_test.shape[0]} 样本")
 
     # 保存scaler和特征列名（方便外部加载模型后知晓输入顺序）
@@ -110,6 +110,8 @@ def load_and_preprocess():
     with open(os.path.join(MODELS_DIR, 'feature_names.pkl'), 'wb') as f:
         pickle.dump(feature_cols, f)
 
+    if return_raw:
+        return X_train, X_test, y_train, y_test, feature_cols, scaler, X_train_raw
     return X_train, X_test, y_train, y_test, feature_cols, scaler
 
 
@@ -244,9 +246,9 @@ def train_and_evaluate_models(models_dict, X_train, X_test, y_train, y_test, sta
 
 # 4. GridSearchCV 超参数调优
 
-def run_grid_search(X_train, y_train):
-    """对每个模型执行GridSearchCV — 使用穷举网格搜索 + 5折交叉验证"""
-    print_section("4. GridSearchCV 超参数调优 (穷举网格 + 5折CV)")
+def run_grid_search(X_train_raw, y_train):
+    """对每个模型执行GridSearchCV — 使用 Pipeline 内嵌缩放器 + 穷举网格搜索 + 5折交叉验证"""
+    print_section("4. GridSearchCV 超参数调优 (Pipeline 折内缩放 + 穷举网格 + 5折CV)")
 
     param_grids = {
         'SVM': {
@@ -305,19 +307,26 @@ def run_grid_search(X_train, y_train):
         print(f"\n  [GridSearchCV] {name} ... ({n_combinations} combinations × 5-fold CV)")
         t0 = time.time()
 
-        # 使用 GridSearchCV（穷举网格搜索）+ 5折交叉验证
-        # n_jobs=-1 表示使用所有CPU核心
+        # 使用 Pipeline 在每个交叉验证折内独立拟合 MinMaxScaler，杜绝折间缩放泄漏
+        pipe = Pipeline([
+            ('scaler', MinMaxScaler()),
+            ('clf', cfg['model']),
+        ])
+        pipe_params = {f'clf__{k}': v for k, v in cfg['params'].items()}
         search = GridSearchCV(
-            cfg['model'], cfg['params'],
+            pipe, pipe_params,
             cv=5, scoring='accuracy',
             n_jobs=-1, verbose=0
         )
-        search.fit(X_train, y_train)
+        search.fit(X_train_raw, y_train)
 
         elapsed = time.time() - t0
-        best_params_all[name] = search.best_params_
+        clean_best_params = {
+            k.removeprefix('clf__'): v for k, v in search.best_params_.items()
+        }
+        best_params_all[name] = clean_best_params
         best_scores_all[name] = search.best_score_
-        print(f"    最优参数: {search.best_params_}")
+        print(f"    最优参数: {clean_best_params}")
         print(f"    最佳CV得分: {search.best_score_:.4f} | 耗时: {elapsed:.1f}s")
 
     return best_params_all, best_scores_all
@@ -647,7 +656,7 @@ def main():
     print("  传统机器学习（SVM, RF, KNN, GB, DT）")
 
     # 1. 数据预处理
-    X_train, X_test, y_train, y_test, feature_cols, scaler = load_and_preprocess()
+    X_train, X_test, y_train, y_test, feature_cols, scaler, X_train_raw = load_and_preprocess(return_raw=True)
 
     # 2. 调参前训练与评估
     print_section("2. 调参前模型训练与评估")
@@ -662,7 +671,7 @@ def main():
 
     # 4. GridSearchCV调参
     t_total_start = time.time()
-    best_params, best_scores = run_grid_search(X_train, y_train)
+    best_params, best_scores = run_grid_search(X_train_raw, y_train)
     save_best_params(best_params, best_scores, 'best_params.txt')
 
     # 5. 调参后训练与评估

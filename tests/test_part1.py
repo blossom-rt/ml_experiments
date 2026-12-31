@@ -35,8 +35,18 @@ def test_load_and_preprocess():
     assert len(X_test) == 3088
     assert len(X_train) == 7204
     assert len(feature_cols) == 8
-    # MinMax 归一化后落在 [0, 1]
-    assert X_train.min() >= 0.0 and X_train.max() <= 1.0
+    # MinMax 归一化仅在训练集拟合，允许 IEEE-754 末位舍入误差
+    assert X_train.min() >= -1e-12 and X_train.max() <= 1.0 + 1e-12
+    df = pd.read_csv(tml.DATA_PATH)
+    target_col = 'CR-corrosion defect'
+    X_raw = df[feature_cols].values
+    y_raw = np.where(df[target_col].values <= tml.BINARIZE_THRESHOLD, 0, 1)
+    from sklearn.model_selection import train_test_split
+    X_tr_raw, _, _, _ = train_test_split(
+        X_raw, y_raw, test_size=tml.TEST_SIZE, random_state=tml.RANDOM_STATE, stratify=y_raw
+    )
+    np.testing.assert_allclose(scaler.data_min_, X_tr_raw.min(axis=0))
+    np.testing.assert_allclose(scaler.data_max_, X_tr_raw.max(axis=0))
 
 
 def test_evaluate_model_metrics():

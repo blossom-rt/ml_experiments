@@ -18,22 +18,27 @@ pip install -r requirements.txt
 在 10,292 条样本、8 个油井生产特征（井口温度、井口压力、气/油/水产率、BSW 含水率、CO₂ 摩尔分数、气体比重）上对腐蚀速率 `CR > 0.211` 执行二分类，系统对比 5 种 scikit-learn 分类器调参前后的表现。
 
 **流程**：
-1. 数据加载 → 标签二值化（阈值 0.211）→ MinMax 归一化 → 70/30 分层划分（测试集 3,088 条）
+1. 数据加载 → 标签二值化（阈值 0.211）→ 70/30 分层划分（7,204 训练 / 3,088 测试）→ 仅在训练集拟合 `MinMaxScaler`
 2. 默认参数训练与评估 5 个分类器（SVM、随机森林、KNN、梯度提升、决策树）
-3. 对每个模型执行 5 折交叉验证 `GridSearchCV` 网格搜索
-4. 使用最优参数重新训练并评估 Accuracy、Precision、Recall、F1 与 ROC-AUC
+3. 对每个模型使用 `Pipeline([('scaler', MinMaxScaler()), ('clf', ...)])` 执行 5 折交叉验证 `GridSearchCV` 网格搜索（每折独立拟合缩放器，消除折间统计量泄漏）
+4. 使用最优参数在训练集重训并评估 Accuracy、Precision、Recall、F1 与 ROC-AUC
 5. 自动导出 12 张以上对比图表（准确率对比、混淆矩阵、ROC/PR 曲线、雷达图与特征重要性）
 
 | 模型 | 调参前准确率 | 调参后准确率 | 加权 F1 | ROC-AUC |
 | --- | :---: | :---: | :---: | :---: |
-| **SVM (RBF)** | 95.79% | **97.47%** | **0.9747** | **0.9881** |
+| **SVM (RBF)** | 95.82% | **97.47%** | **0.9747** | **0.9881** |
 | **Gradient Boosting** | 87.76% | 92.68% | 0.9268 | 0.9761 |
 | **Random Forest** | 90.22% | 90.45% | 0.9045 | 0.9697 |
-| **KNN** | 85.88% | 90.28% | 0.9027 | 0.9646 |
+| **KNN** | 85.85% | 90.28% | 0.9027 | 0.9646 |
 | **Decision Tree** | 82.35% | 83.19% | 0.8320 | 0.8475 |
 
+**数据来源与关联说明**：
+- 数据集 `part1/generated_dataset.csv` 源自 [Abimbola-ai/Oil-and-gas-pipeline-leakage](https://github.com/Abimbola-ai/Oil-and-gas-pipeline-leakage)（上游未附带开源许可协议），主体为随机生成（`seed=42`）并经回归模型预测补全 `CR-corrosion defect` 目标的合成数据，并非纯现场实测数据，仅用于课程实验与复现交流。
+- 参考论文：Aljameel, S. S., Alomari, D. M., Alismail, S., Khawaher, F., Alkhudhair, A. A., Aljubran, F., & Alzannan, R. M. (2022). *An Anomaly Detection Model for Oil and Gas Pipelines Using Machine Learning*. Computation, 10(8), 138. https://doi.org/10.3390/computation10080138
+- 仓库关联：`part1/` 传统机器学习基线与独立仓库 [oil-gas-pipeline-corrosion-detection-ml](https://github.com/blossom-rt/oil-gas-pipeline-corrosion-detection-ml) 的阶段一共享同一份合成数据与实验流程（后者进一步延伸对比了 Deep MLP 与 TabNet）。相比原论文第 3.2.2–3.3 节在划分前全量归一化，当前代码已改进为划分后仅在训练集拟合 `MinMaxScaler`。
+
 ![实验一模型调参前后准确率对比](part1/results/accuracy_comparison.png)
-*5 种传统分类器在管道腐蚀二分类任务上经 5 折 GridSearchCV 调参前后的准确率对比。*
+*5 种传统分类器在管道腐蚀二分类任务上经 Pipeline 折内缩放 + 5 折 GridSearchCV 调参前后的准确率对比。*
 
 **运行**：
 ```bash
@@ -56,13 +61,14 @@ ImprovedCNN（871,530 参数）
 
 ### 训练配置与实测结果
 
-- 数据增强：随机旋转（±10°）+ 随机仿射平移（±10%）
-- 优化与调度：Adam（`lr=0.001`）+ `ReduceLROnPlateau(factor=0.5, patience=2)`，Batch Size 64，共 10 轮
-- 过程记录：TensorBoard 日志保存在 `part2/runs/mnist_cnn_improved/`，最佳权重保存为 `part2/best_mnist_cnn.pth`
-- **测试集实测表现**：**99.58% 准确率（9,958 / 10,000）**，测试集交叉熵损失 **0.0118**（第 8 轮触发学习率衰减至 `5e-4`）
+- 数据划分与可复现性：从官方 60,000 训练样本中固定随机种子（`SEED=42`，启用 cuDNN 确定性模式）划分 **54,000 训练 / 6,000 验证**；官方 10,000 测试样本全程隔离，仅在模型选择完成后单次盲测
+- 数据增强：随机旋转（±10°）+ 随机仿射平移（±10%），验证集与测试集不做增强
+- 优化与调度：Adam（`lr=0.001`）+ `ReduceLROnPlateau(factor=0.5, patience=2)`（仅依据验证集损失），Batch Size 64，共 10 轮
+- 过程记录：TensorBoard 日志保存在 `part2/runs/mnist_cnn_improved/`，指标汇总保存在 `part2/docs/training_summary.json`，最佳权重（基于验证集选出 Epoch 9：验证准确率 **99.42%** / 5,965 of 6,000，验证损失 **0.0202**）保存为 `part2/best_mnist_cnn.pth`
+- **官方测试集单次盲测结果**：**99.41% 准确率（9,941 / 10,000）**，测试集交叉熵损失 **0.0160**（10 轮内验证损失持续改善，未触发学习率衰减）
 
 ![ImprovedCNN 在 MNIST 上的训练曲线](part2/docs/training_curves.png)
-*由 TensorBoard 训练日志绘制的 10 轮交叉熵损失（左）与 MNIST 测试集准确率曲线（右），第 10 轮达到 99.58% 最佳测试准确率。*
+*10 轮训练/验证交叉熵损失（左）与验证集准确率曲线（右），红点为基于验证集选出的 Epoch 9 权重（99.42%），绿色虚线为官方 10,000 测试集单次盲测结果（99.41%，Loss 0.0160）。*
 
 **运行**：
 ```bash
